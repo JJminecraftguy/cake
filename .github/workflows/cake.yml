@@ -107,6 +107,15 @@ jobs:
           Get-ChildItem "$env:VS_INSTALL_DIR\VC\Tools\MSVC\*\lib\x64\libcmt.lib" |
             ForEach-Object { Write-Host "  $($_.FullName)" }
 
+      - name: Build the database driver
+        shell: pwsh
+        run: |
+          $msbuild = "$env:VS\MSBuild\Current\Bin\MSBuild.exe"
+          & $msbuild egdb_8x8\egdb\egdb.vcxproj /m /nologo /v:minimal /p:Configuration=Release /p:Platform=${{ matrix.platform }} /p:PlatformToolset=v145
+          if ($LASTEXITCODE -ne 0) { throw 'egdb build failed' }
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item egdb_8x8\${{ matrix.egdb }}.dll, egdb_8x8\LICENSE_1_0.txt out
+          
       - name: Build Cake
         shell: pwsh
         working-directory: cake
@@ -132,18 +141,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Compile failed' }
 
           $objects = $sources | ForEach-Object { "obj\$([IO.Path]::GetFileNameWithoutExtension($_)).obj" }
-          link /nologo /DLL /LTCG /OPT:REF /OPT:ICF /SUBSYSTEM:WINDOWS /FORCE:MULTIPLE /DEF:cakedll.def `
+          link /nologo /DLL /LTCG /MANIFEST:EMBED /OPT:REF /OPT:ICF /SUBSYSTEM:WINDOWS /FORCE:MULTIPLE /DEF:cakedll.def `
             "/MAP:..\out\cake.map" "/OUT:..\out\${{ matrix.dll }}" @objects `
-            ${{ matrix.egdb }}.lib kernel32.lib user32.lib advapi32.lib shell32.lib shlwapi.lib
+            kernel32.lib user32.lib advapi32.lib shell32.lib shlwapi.lib ..\egdb_8x8\${{ matrix.egdb }}.lib
           if ($LASTEXITCODE -ne 0) { throw 'Link failed' }
-
-      - name: Build the database driver
-        shell: pwsh
-        run: |
-          $msbuild = "$env:VS\MSBuild\Current\Bin\MSBuild.exe"
-          & $msbuild egdb_8x8\egdb\egdb.vcxproj /m /nologo /v:minimal /p:Configuration=Release /p:Platform=${{ matrix.platform }} /p:PlatformToolset=v145
-          if ($LASTEXITCODE -ne 0) { throw 'egdb build failed' }
-          Copy-Item egdb_8x8\${{ matrix.egdb }}.dll, egdb_8x8\LICENSE_1_0.txt out
 
       - uses: actions/upload-artifact@v7
         with:
