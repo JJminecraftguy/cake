@@ -1,0 +1,202 @@
+name: Build Cake 1.89k
+
+on:
+  workflow_dispatch:
+  push:
+    paths: ['third_party/cake-src/**', '.github/workflows/cake.yml']
+
+permissions:
+  contents: read
+
+env:
+  CAKE_REF: 0221bfb2a625015c067e48825d6be3a6c28fa6d5
+  EGDB_REF: 612beed3cd88a75ea68f0d2cf53ae46e2b90b662
+  # Read from the official cake_189k.dll: cl 19.51.36260 (toolset 14.51).
+  WANTED_CL: 19.51.36260
+  # Fixed install path so the whole VS install can be cached and restored
+  # without registry state (vswhere can't find a restored-from-cache install).
+  VS_INSTALL_DIR: C:\VS
+
+jobs:
+  build:
+    name: Cake ${{ matrix.arch }}
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, vcvars: x64,     platform: x64,   dll: cake_189k_rebuilt.dll,     egdb: egdb64 }
+          - { arch: x86, vcvars: x64_x86, platform: Win32, dll: cake_189k_rebuilt_x86.dll, egdb: egdb }
+
+    steps:
+      # The patches expect the files exactly as stored in git.
+      - run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v6
+
+      - uses: actions/checkout@v6
+        with:
+          repository: martinfierz/cake
+          ref: ${{ env.CAKE_REF }}
+          path: cake
+
+      - uses: actions/checkout@v6
+        with:
+          repository: eygilbert/egdb_8x8
+          ref: ${{ env.EGDB_REF }}
+          path: egdb_8x8
+
+      - name: Apply the 1.89k changes
+        shell: pwsh
+        working-directory: cake
+        run: |
+          git apply ..\third_party\cake-src\cake_1.89g_to_1.89k.patch ..\third_party\cake-src\x86_defaults.patch
+          if ($LASTEXITCODE -ne 0) { throw 'Patch failed' }
+
+      # ── MSVC 14.51: cache the minimal VS 18.6 install (~4 GB) ───────────
+      # Key is tied to the exact cl build we want (14.51.36260). Bump the
+      # trailing -vN if the extraction or install logic changes.
+      - name: Cache MSVC 14.51
+        id: cache-msvc
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.VS_INSTALL_DIR }}
+          key: msvc-14.51-36260-${{ runner.os }}-v1
+
+      - name: Install MSVC 14.51
+        if: steps.cache-msvc.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $url = "https://download.visualstudio.microsoft.com/download/pr/2c69ffd0-d38e-457c-9c18-020fe133868c/17cebd6a45b37bb54bd4e5fe29e096d90aa5ccfc07572d580b08c6d93f31f2c9/vs_Enterprise.exe"
+          $bootstrapper = Join-Path $env:TEMP "vs_enterprise.exe"
+          curl.exe -L -o $bootstrapper $url
+          if ($LASTEXITCODE -ne 0) { throw "Download failed with exit code $LASTEXITCODE" }
+
+          # In 18.6, "Latest" = 14.51. --installPath puts the whole product
+          # under $VS_INSTALL_DIR, which is what makes the cache restore work.
+          $run = Start-Process $bootstrapper -ArgumentList "--add Microsoft.VisualStudio.Component.VC.Tools.x86.x64 --quiet --norestart --wait --installPath $env:VS_INSTALL_DIR" -Wait -PassThru
+          if ($run.ExitCode -notin 0, 3010) { throw "VS installer exited with $($run.ExitCode)" }
+
+      - name: Verify MSVC 14.51
+        shell: pwsh
+        run: |
+          $toolset = Get-ChildItem "$env:VS_INSTALL_DIR\VC\Tools\MSVC\14.51*" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $toolset) { throw "MSVC 14.51 was not found at $env:VS_INSTALL_DIR" }
+
+          $cl = Get-ChildItem "$($toolset.FullName)\bin\Hostx64\x64\cl.exe" | Select-Object -First 1
+          $clVersion = (Get-Item $cl.FullName).VersionInfo.FileVersion
+          "cl.exe version: $clVersion" | Write-Host
+
+          # Expose the fixed path to downstream steps that still use $env:VS.
+          "VS=$env:VS_INSTALL_DIR" >> $env:GITHUB_ENV
+
+      - name: Set up the compiler
+        shell: pwsh
+        run: |
+          $lines = cmd /c "`"$env:VS_INSTALL_DIR\VC\Auxiliary\Build\vcvarsall.bat`" ${{ matrix.vcvars }} -vcvars_ver=14.51 >nul && set"
+          if ($LASTEXITCODE -ne 0) { throw 'vcvarsall failed' }
+          foreach ($line in $lines) {
+            $name, $value = $line -split '=', 2
+            if ($name -in 'PATH', 'INCLUDE', 'LIB', 'LIBPATH') {
+              "$name=$value" >> $env:GITHUB_ENV
+            }
+          }
+          Write-Host "LIBPATH after vcvarsall:"
+          Write-Host "  $($env:LIBPATH -replace ';',"`n  ")"
+          Write-Host "libcmt.libs available:"
+          Get-ChildItem "$env:VS_INSTALL_DIR\VC\Tools\MSVC\*\lib\x64\libcmt.lib" |
+            ForEach-Object { Write-Host "  $($_.FullName)" }
+
+      - name: Build Cake
+        shell: pwsh
+        working-directory: cake
+        run: |
+          $banner = (cmd /c 'cl 2>&1')[0]
+          Write-Host $banner
+          if ($banner -notmatch [regex]::Escape($env:WANTED_CL)) {
+            Write-Host "::warning::Wanted cl $env:WANTED_CL, got: $banner"
+          }
+
+          # Same options as the project's Release|x64 configuration.
+          $flags = '/nologo', '/c', '/MP', '/TC', '/O2', '/Ob2', '/Oi', '/Ot', '/Oy', '/Gy', '/GL', '/MT', '/GS-',
+                   '/DWIN32', '/DNDEBUG', '/D_WINDOWS', '/D_USRDLL', '/DCAKE_EXPORTS', '/D_WINDLL', '/D_MBCS'
+          if ('${{ matrix.arch }}' -eq 'x64') {
+            $flags += '/Gz'
+          } else {
+            # No /Gz here: it would break the cdecl calls into egdb.dll.
+            $flags += '/arch:SSE2'
+          }
+          $sources = ([xml](Get-Content cake.vcxproj)).Project.ItemGroup.ClCompile.Include | Where-Object { $_ }
+          New-Item -ItemType Directory -Force obj, ..\out | Out-Null
+          cl @flags /Foobj\ @sources
+          if ($LASTEXITCODE -ne 0) { throw 'Compile failed' }
+
+          $objects = Get-ChildItem obj\*.obj | ForEach-Object FullName
+          link /nologo /DLL /LTCG /OPT:REF /OPT:ICF /SUBSYSTEM:WINDOWS /FORCE:MULTIPLE /DEF:cakedll.def `
+            "/MAP:..\out\cake.map" "/OUT:..\out\${{ matrix.dll }}" @objects `
+            ${{ matrix.egdb }}.lib kernel32.lib user32.lib advapi32.lib shell32.lib shlwapi.lib
+          if ($LASTEXITCODE -ne 0) { throw 'Link failed' }
+
+      - name: Build the database driver
+        shell: pwsh
+        run: |
+          $msbuild = "$env:VS\MSBuild\Current\Bin\MSBuild.exe"
+          & $msbuild egdb_8x8\egdb\egdb.vcxproj /m /nologo /v:minimal /p:Configuration=Release /p:Platform=${{ matrix.platform }} /p:PlatformToolset=v145
+          if ($LASTEXITCODE -ne 0) { throw 'egdb build failed' }
+          Copy-Item egdb_8x8\${{ matrix.egdb }}.dll, egdb_8x8\LICENSE_1_0.txt out
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cake-1.89k-${{ matrix.arch }}
+          path: out/
+          if-no-files-found: error
+
+      - name: Compare behaviour with the official DLL
+        if: matrix.arch == 'x64'
+        shell: pwsh
+        run: |
+          $source = "$PWD\third_party\cake-src"
+          $official = "$PWD\third_party\cake\cake_189k.dll"
+          New-Item -ItemType Directory -Force test\official, test\rebuilt, report | Out-Null
+          Set-Location test
+          cl /nologo /O2 /MT "$source\harness.c" /Fe:harness.exe
+          if ($LASTEXITCODE -ne 0) { throw 'harness build failed' }
+          cl /nologo /O2 /MT /LD "$source\egdb_stub.c" /Fe:egdb64.dll
+          if ($LASTEXITCODE -ne 0) { throw 'stub build failed' }
+          Copy-Item $official official\cake.dll
+          Copy-Item ..\out\${{ matrix.dll }} rebuilt\cake.dll
+          python "$source\make_commands.py" | Set-Content commands.txt -Encoding ascii
+          foreach ($which in 'official', 'rebuilt') {
+            Copy-Item egdb64.dll, harness.exe $which
+            Push-Location $which
+            .\harness.exe .\cake.dll ..\commands.txt | Set-Content "..\..\report\$which.txt"
+            if ($LASTEXITCODE -ne 0) { throw "$which DLL crashed or failed to load" }
+            Pop-Location
+          }
+          $a = Get-Content ..\report\official.txt
+          $b = Get-Content ..\report\rebuilt.txt
+          if (($a -join "`n") -ceq ($b -join "`n")) {
+            $result = 'Replies to all test commands, including 2000 static evaluations, are identical.'
+          } else {
+            $result = 'Replies DIFFER. See official.txt and rebuilt.txt in the report artifact.'
+            Write-Host "::warning::$result"
+          }
+          "## Behaviour`n`n$result`n" >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Compare machine code with the official DLL
+        if: matrix.arch == 'x64'
+        shell: pwsh
+        run: |
+          pip install pefile==2024.8.26 capstone==5.0.6
+          if ($LASTEXITCODE -ne 0) { throw 'pip failed' }
+          python third_party\cake-src\compare.py third_party\cake\cake_189k.dll out\${{ matrix.dll }} out\cake.map report\functions |
+            Set-Content report\functions.md -Encoding utf8
+          if ($LASTEXITCODE -ne 0) { throw 'comparison failed' }
+          Get-Content report\functions.md >> $env:GITHUB_STEP_SUMMARY
+
+      - uses: actions/upload-artifact@v7
+        if: always() && matrix.arch == 'x64'
+        with:
+          name: comparison-report
+          path: report/
+          if-no-files-found: ignore
