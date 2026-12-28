@@ -145,6 +145,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'egdb build failed' }
           Copy-Item egdb_8x8\${{ matrix.egdb }}.dll, egdb_8x8\LICENSE_1_0.txt out
 
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cake-1.89k-${{ matrix.arch }}
+          path: out/
+          if-no-files-found: error
+
       - name: Compare behaviour with the official DLL
         if: matrix.arch == 'x64'
         shell: pwsh
