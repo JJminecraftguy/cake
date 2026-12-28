@@ -39,15 +39,31 @@ def use_arguments(d):
          '\n\tif (depth != 0 || usethebook == 0)\n\t\tprintf("%i %i", depth, usethebook);\n\tindex = hash.key % size;\n')
 
 
+LASTSTR = '\tchar laststr[1024] = "";\t// status text of the last completed iteration\n'
+
+
+def move_laststr(before):
+    """Declares laststr just above the given line of cake_getmove."""
+    def change(d):
+        edit(d, "cakepp.c", LASTSTR, "")
+        edit(d, "cakepp.c", before, LASTSTR + before)
+    return change
+
+
+above_bookdepth = move_laststr("\tunsigned int bookdepth=0;\n")
+above_bookmove = move_laststr("\tMOVE bookmove;\n")
+NO_GL = {"cake_book.c": [f for f in FLAGS if f != "/GL"]}
+
+
 # name: (source edit, {file: flags} overrides, flags for every file)
 VARIANTS = {
     "baseline": (None, {}, FLAGS),
-    "book_without_GL": (None, {"cake_book.c": [f for f in FLAGS if f != "/GL"]}, FLAGS),
-    "second_caller": (second_caller, {}, FLAGS),
-    "function_pointer": (function_pointer, {}, FLAGS),
-    "use_depth_and_usethebook": (use_arguments, {}, FLAGS),
-    "O1": (None, {}, [("/O1" if f == "/O2" else f) for f in FLAGS if f != "/Ot"]),
-    "Os": (None, {}, [("/Os" if f == "/Ot" else f) for f in FLAGS]),
+    "laststr_above_bookdepth": (above_bookdepth, {}, FLAGS),
+    "laststr_above_bookmove": (above_bookmove, {}, FLAGS),
+    # booklookup hidden: these do not match booklookup, but show what else differs in cake_getmove
+    "hidden": (None, NO_GL, FLAGS),
+    "hidden_laststr_above_bookdepth": (above_bookdepth, NO_GL, FLAGS),
+    "hidden_laststr_above_bookmove": (above_bookmove, NO_GL, FLAGS),
 }
 
 
