@@ -228,22 +228,17 @@ index f9e897c..7747cf6 100644
  
  
  
-@@ -747,8 +757,11 @@ int cake_getmove(SEARCHINFO *si, POSITION *p, int how,double maximaltime,
- 	REPETITION dummy;
- 	char Lstr[1024];
--	int bookfound=1,bookbestvalue=-MATE;
-+	int bookfound=1,bookbestvalue;
-+	*(volatile int*)&bookbestvalue = -MATE;	// 1.89k: keep slot
+@@ -750,7 +760,8 @@ int cake_getmove(SEARCHINFO *si, POSITION *p, int how,double maximaltime,
  	MOVE bookmove;
--	int bookequals=0;
-+	int bookequals;
-+	*(volatile int*)&bookequals = 0;	// 1.89k: keep slot
+ 	int bookequals=0;
  	unsigned int bookdepth=0;
 -	int bookindex=-1,booklookupvalue;
 +	int bookindex,booklookupvalue;
-+	*(volatile int*)&bookindex = -1;	// 1.89k: force -1 store
++	*(volatile int*)&bookindex = -1;	// 1.89k: force -1 store (volatile access can't be eliminated)
  	int values[MAXMOVES];
-@@ -762,12 +775,14 @@ int cake_getmove(SEARCHINFO *si, POSITION *p, int how,double maximaltime,
+ 	int reset = (info & 1);
+ 	int forcedmove = 0; // indicates if a move is forced, then cake++ will play at depth 1.
+@@ -762,6 +773,7 @@ int cake_getmove(SEARCHINFO *si, POSITION *p, int how,double maximaltime,
  	MOVE movelist[MAXMOVES];	// we make a movelist here which we pass on, so that it can be ordered
  								// and remain so during iterative deeping.
  
@@ -251,15 +246,7 @@ index f9e897c..7747cf6 100644
  	FILE *fp = 0; 
  
  	static POSITION lastsearchpos; 
- 	static int newgamestarts = 0; 
- 	int32 difference = 0; 
--	int32 identical = 0; 
-+	int32 identical; 
-+	*(volatile int32*)&identical = 0;	// 1.89k: keep slot
- 	int irreversible = 0; 
- 	int matescores = 0; 
- 
-@@ -842,7 +857,7 @@ int cake_getmove(SEARCHINFO *si, POSITION *p, int how,double maximaltime,
+@@ -842,7 +854,7 @@ int cake_getmove(SEARCHINFO *si, POSITION *p, int how,double maximaltime,
  		si->aborttime = 10 * maximaltime; 
  	if (info & 32)
  		hashclear(); 
@@ -268,7 +255,7 @@ index f9e897c..7747cf6 100644
  		printboardtofile(p, fp);
  	// print current directory to see whether CB is getting confused at some point.
  	//GetCurrentDirectory(256, pvstring);
-@@ -853,6 +868,11 @@ int cake_getmove(SEARCHINFO *si, POSITION *p, int how,double maximaltime,
+@@ -853,6 +865,11 @@ int cake_getmove(SEARCHINFO *si, POSITION *p, int how,double maximaltime,
  	memset(si->history,0,32*32*sizeof(int));
  #endif
  
@@ -280,7 +267,7 @@ index f9e897c..7747cf6 100644
  	// check if position we are searching resembles last searched position or not
  	// this is good for deciding on hash clear, and for deciding on repetition checks
  	difference = p->bm ^ lastsearchpos.bm;
-@@ -1071,6 +1091,24 @@ int cake_getmove(SEARCHINFO *si, POSITION *p, int how,double maximaltime,
+@@ -1071,6 +1088,24 @@ int cake_getmove(SEARCHINFO *si, POSITION *p, int how,double maximaltime,
  			else
  				value = allscoresearch(si, p, movelist, FRAC*d, &best);
  #endif
@@ -305,7 +292,7 @@ index f9e897c..7747cf6 100644
  			if(log & 1)
  				logtofile(fp, si->out); 
  
-@@ -1131,25 +1169,7 @@ int cake_getmove(SEARCHINFO *si, POSITION *p, int how,double maximaltime,
+@@ -1131,25 +1166,7 @@ int cake_getmove(SEARCHINFO *si, POSITION *p, int how,double maximaltime,
  				}
  			
  
@@ -332,7 +319,7 @@ index f9e897c..7747cf6 100644
  			lastvalue = value;	// save the value for this iteration 
  			last = best;			// save the best move on this iteration 
  			norefresh = 1;
-@@ -1245,11 +1265,25 @@ int cake_getmove(SEARCHINFO *si, POSITION *p, int how,double maximaltime,
+@@ -1245,11 +1262,25 @@ int cake_getmove(SEARCHINFO *si, POSITION *p, int how,double maximaltime,
  
  	// return value: WIN / LOSS / DRAW / UNKNOWN
  	// if this position occurred before, return a rep draw
@@ -359,7 +346,7 @@ index f9e897c..7747cf6 100644
  				strcat(str, " Cake claims repetition draw");
  				return DRAW;
  			}
-@@ -1263,32 +1297,6 @@ int cake_getmove(SEARCHINFO *si, POSITION *p, int how,double maximaltime,
+@@ -1263,32 +1294,6 @@ int cake_getmove(SEARCHINFO *si, POSITION *p, int how,double maximaltime,
  		strcat(str, " Cake claims a loss"); 
  		return LOSS;
  	}
@@ -392,7 +379,7 @@ index f9e897c..7747cf6 100644
  	return UNKNOWN;
  }
  
-@@ -1516,7 +1524,7 @@ int firstnegamax(SEARCHINFO *si, POSITION *p, MOVE movelist[MAXMOVES], int d, in
+@@ -1516,7 +1521,7 @@ int firstnegamax(SEARCHINFO *si, POSITION *p, MOVE movelist[MAXMOVES], int d, in
  	int32 Lkiller=0;
  	MOVE tmpmove;
  	int refnodes[MAXMOVES];		/* number of nodes searched to refute a move; used to order move list */
@@ -412,7 +399,7 @@ index f9e897c..7747cf6 100644
  	
  	// get number of moves in movelist
  	n = numberofmoves(movelist);
-@@ -2470,7 +2478,7 @@ int negamax(SEARCHINFO *si, POSITION *p, int d, int alpha, int32 *protokiller, u
+@@ -2470,7 +2475,7 @@ int negamax(SEARCHINFO *si, POSITION *p, int d, int alpha, int32 *protokiller, u
  
  
  #ifdef USE_KR_DB
@@ -421,7 +408,7 @@ index f9e897c..7747cf6 100644
  	{
  		isdbpos = 1;
  		if (!(stmcapture | sntmcapture))
-@@ -3062,7 +3070,7 @@ int	prune(int v1, POSITION *p, int delta, int d, int *truncationdepth, int *trun
+@@ -3062,7 +3067,7 @@ int	prune(int v1, POSITION *p, int delta, int d, int *truncationdepth, int *trun
  		{
  		v1 += TRUNCLEVELHARD; 
  		// limit maximum truncation amount to MAXTRUNC:
