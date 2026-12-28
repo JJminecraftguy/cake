@@ -25,11 +25,23 @@ def load(path):
             ranges.append([begin, end])
     functions = {}
     for begin, end in ranges:
-        ins = []
+        # switch jump tables are stored after the code: stop where the first one starts
+        limit, tables = end, set()
         for i in md.disasm(img[begin:end], begin):
+            if i.address >= limit:
+                break
+            for o in i.operands:
+                if (o.type == capstone.x86.X86_OP_MEM and o.mem.index and i.address < o.mem.disp < end
+                        and o.mem.base not in (capstone.x86.X86_REG_RSP, capstone.x86.X86_REG_RBP)):
+                    limit = min(limit, o.mem.disp)
+                    tables.add(o.mem.disp)
+        ins = []
+        for i in md.disasm(img[begin:limit], begin):
             if i.mnemonic == "int3":
                 continue
             ops = i.op_str
+            for t in tables:
+                ops = ops.replace(f"+ {t:#x}]", "+ TABLE]")
             if i.group(capstone.CS_GRP_JUMP) or i.group(capstone.CS_GRP_CALL):
                 if i.operands[0].type == capstone.x86.X86_OP_IMM:
                     ops = "TARGET"
