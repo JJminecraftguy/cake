@@ -195,6 +195,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'comparison failed' }
           Get-Content report\functions.md >> $env:GITHUB_STEP_SUMMARY
 
+      - name: Try source and compiler variants
+        if: matrix.arch == 'x64'
+        shell: pwsh
+        run: python third_party\cake-src\try_variants.py
+          
       - uses: actions/upload-artifact@v7
         if: always() && matrix.arch == 'x64'
         with:
