@@ -1,0 +1,19 @@
+diff --git a/cakepp.c b/cakepp.c
+index 64a2b35..d797536 100644
+--- a/cakepp.c
++++ b/cakepp.c
+@@ -47,8 +47,14 @@
+ //-------------------------------------------------------------------------------//
+ // globals below here are shared - even with these, cake *should* be thread-safe //
+ //-------------------------------------------------------------------------------//
++#if defined(_WIN32) && !defined(_WIN64)
++// 32-bit processes cannot hold the 64-bit defaults
++int hashmegabytes = 128;
++int dbmegabytes = 256;
++#else
+ int hashmegabytes = 512;				// default hashtable size in MB if no value in registry is found
+ int dbmegabytes = 1536;				// default db cache size in MB if no value in registry is found
++#endif
+ int usethebook = 3;					// default: use best moves if no value in the registry is found
+ int hashsize = HASHSIZE;
+ 

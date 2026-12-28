@@ -1,0 +1,537 @@
+diff --git a/cake_book.c b/cake_book.c
+index a0431ef..8112ee8 100644
+--- a/cake_book.c
++++ b/cake_book.c
+@@ -46,11 +46,11 @@ int booklookup(POSITION *p, int *value, int depth, int32 *remainingdepth, int *b
+ 	index = hash.key % size;
+ 
+ 	sprintf(Lstr, "hash is %i (key) %i (lock), index is %i, searching through %i book entries", hash.key, hash.lock, index, bookentries);
+-	logtofile(fp, Lstr); 
++	;	// 1.89k: not logged 
+ 	printf(str); 
+ 
+ 	sprintf(Lstr, "the size of an int32 is %zi", sizeof(int32)); 
+-	logtofile(fp, Lstr); 
++	;	// 1.89k: not logged 
+ 	
+ 	// harmonize colors between cake and book
+ 	bookcolor = p->color;
+@@ -62,10 +62,10 @@ int booklookup(POSITION *p, int *value, int depth, int32 *remainingdepth, int *b
+ 	//while (iter<bookentries)
+ 		{
+ 		sprintf(Lstr, "iteration %i index %i: %i =? %i", iter, index, pointer[index].lock, hash.lock);
+-		logtofile(fp, Lstr);
++		;	// 1.89k: not logged
+ 		if(pointer[index].lock == hash.lock)  {
+ 			sprintf(Lstr, "\npotential match in book found"); 
+-			logtofile(fp, Lstr); 
++			;	// 1.89k: not logged 
+ 			if (((int)pointer[index].color == bookcolor)) {
+ 				*remainingdepth = pointer[index].depth;
+ 				*value = pointer[index].value;
+@@ -86,7 +86,7 @@ int booklookup(POSITION *p, int *value, int depth, int32 *remainingdepth, int *b
+ 		sprintf(Lstr, "found position in book at index %i", index);
+ 	else
+ 		sprintf(Lstr, "position not found in book after %i iterations", iter);
+-	logtofile(fp, Lstr);
++	;	// 1.89k: not logged
+ 	printf(Lstr);
+ 
+ 	if(bookfound)
+diff --git a/cakedll.c b/cakedll.c
+index 944a4b4..5e2ef9c 100644
+--- a/cakedll.c
++++ b/cakedll.c
+@@ -52,6 +52,9 @@ HINSTANCE hInst; /*instance of the dll */
+ extern EGDB_DRIVER* handle;
+ #endif
+ 
++// 1.89k: the position reached by the last "set gamehist"
++static POSITION gamehistpos;
++
+ BOOL __stdcall WINAPI DllMain (HANDLE hDLL, DWORD dwReason, LPVOID lpReserved)
+ 	{
+ 	switch (dwReason)
+@@ -295,7 +298,7 @@ int __stdcall WINAPI enginecommand(char str[256], char reply[256])
+ 			// we now have our starting position for which there may be moves
+ 			//
+ 			//	
+-			char mystring[256]; 
++			char mystring[1024];	// 1.89k: was 256 
+ 			strcpy(mystring, str); 
+ 			
+ 			movestring = strtok(mystring, " ");  // should be set
+@@ -315,25 +318,31 @@ int __stdcall WINAPI enginecommand(char str[256], char reply[256])
+ 				//cake_is_init = 1;
+ 				initxors_only();
+ 				if (si.repcheck == 0)
+-					si.repcheck = (REPETITION*)malloc((MAXDEPTH + HISTORYOFFSET) * sizeof(REPETITION));
++					si.repcheck = (REPETITION*)malloc((MAXDEPTH + HISTORYOFFSET + 1) * sizeof(REPETITION));
+ 			}
+ 
+ 			absolutehashkey(&p, &h);
+ 			// debug assertion fails here because si.repcheck is not allocated
+ 			if (si.repcheck == 0)
+-				si.repcheck = (REPETITION*)malloc((MAXDEPTH + HISTORYOFFSET) * sizeof(REPETITION));
++				si.repcheck = (REPETITION*)malloc((MAXDEPTH + HISTORYOFFSET + 1) * sizeof(REPETITION));
+ 
+-			si.repcheck[HISTORYOFFSET].irreversible = 0; 
+-			si.repcheck[HISTORYOFFSET].hash = h.key; 
++			// 1.89k: forget any earlier game before replaying this one
++			for (int i = 0; i < HISTORYOFFSET; i++) {
++				si.repcheck[i].irreversible = 1;
++				si.repcheck[i].hash = 0;
++			}
++			si.repcheck[HISTORYOFFSET].irreversible = 0;
++			si.repcheck[HISTORYOFFSET].hash = h.key;
+ 
+ 			while (movestring != NULL) {
+ 				n = makecapturelist(&p, movelist, values, 0);
+ 				if (!n)
+-					n = makemovelist(si, &p, movelist, values, 0, 0);
++					n = makemovelist(&si, &p, movelist, values, 0, 0);
+ 				if (!n)
+ 				{
+ 					absolutehashkey(&p, &h);
+-					return;
++					gamehistpos = p;
++					return 1;
+ 				}
+ 				for (int i = 0; i < n; i++) {
+ 					movetonotation(&p, &(movelist[i]), &move);
+@@ -354,6 +363,7 @@ int __stdcall WINAPI enginecommand(char str[256], char reply[256])
+ 				movestring = strtok(NULL, " ");
+ 			}
+ 			si.gamehistflag = 1; 
++			gamehistpos = p;
+ 			return 1;
+ 		}
+ 
+@@ -471,6 +481,37 @@ int __stdcall WINAPI enginecommand(char str[256], char reply[256])
+ 			}
+ 		}
+ 	
++	if (strcmp(command, "set") == 0 && strcmp(param1, "check_wld_dir") == 0)
++	{
++		// 1.89k: CheckerBoard's "check directory" button
++		EGDB_TYPE type;
++		int pieces;
++		int supported = 0;
++		const char *name;
++		int status = egdb_identify(param2, &type, &pieces);
++
++		if (status == 0) {
++			switch ((int)type) {
++			case 2: case 3: case 4: case 9: case 13:
++				supported = 1;
++			}
++		}
++
++		if (!supported)
++		{
++			sprintf(reply, "No WLD database found in %s", param2);
++			return 1;
++		}
++		switch ((int)type) {
++		case 4: case 5: case 9: case 11: case 13: case 14: name = "Kingsrow"; break;
++		case 2: name = "Cake"; break;
++		case 3: name = "Chinook"; break;
++		default: name = "unknown";
++		}
++		sprintf(reply, "%s WLD database found for %d pieces", name, pieces);
++		return 1;
++	}
++
+ 	if(strcmp(command,"get")==0)
+ 		{
+ 		if (strcmp(param1, "max_dbpieces") == 0)
+@@ -587,7 +628,7 @@ int __stdcall WINAPI getmove(int b[8][8],int color, double maxtime, char str[102
+ 			initcake(str);
+ 			cake_is_init = 1;
+ 			if(si.repcheck == 0)
+-				si.repcheck = (REPETITION *) malloc((MAXDEPTH + HISTORYOFFSET) * sizeof(REPETITION));
++				si.repcheck = (REPETITION *) malloc((MAXDEPTH + HISTORYOFFSET + 1) * sizeof(REPETITION));
+ 			}
+ 
+ 		// TODO: just for testing, remove again
+@@ -596,11 +637,21 @@ int __stdcall WINAPI getmove(int b[8][8],int color, double maxtime, char str[102
+ 		resetsearchinfo(&si);
+ 		boardtobitboard(b,&p);
+ 		p.color = color;
+-		
++
+ 		// allocate memory for repcheck array
+ 		//si.repcheck = malloc((MAXDEPTH+HISTORYOFFSET) * sizeof(REPETITION));
+ 		absolutehashkey(&p, &h);
+ 
++		if (memcmp(&p, &gamehistpos, sizeof(POSITION)) != 0)
++		{
++			FILE *log = getlogfile(0);
++			if (log != NULL)
++			{
++				fprintf(log, "\n%s", "getmove pos doesn't match pos from set gamehist\n");
++				fclose(log);
++			}
++		}
++
+ 		// initialize repdetect array
+ 		/*repdetect[HISTORYOFFSET].hash = h.key;
+ 		repdetect[HISTORYOFFSET].irreversible = !(p.bk && p.wk); // only if both sides have kings it can be reversible 
+diff --git a/cakepp.c b/cakepp.c
+index f9e897c..7747cf6 100644
+--- a/cakepp.c
++++ b/cakepp.c
+@@ -58,6 +58,8 @@ int enable_wld = 1;					// turn off usage of WLD database
+ int maxPiecesToUse = 10;			// TODO: make setting of pieces to use lower possible than what is in db
+ int maxPiecesInDB = 0;				// TODO: this is what the egbd driver should return
+ int maxNdb = 0;						// this is what Cake will use as maximal number of pieces in its search
++// 1.89k: most pieces one side may have for a lookup. Depends on the database type.
++static int maxPiecesPerSide = 4;
+ 
+ 
+ static HASHENTRY *hashtable;		// pointer to the hashtable, is allocated at startup
+@@ -173,9 +175,17 @@ int initcake(char str[1024])
+ 		printf("No database found at %s\n", DBpath);
+ 		max_pieces = 0; 
+ 		//return(1);
+-	} else
++	} else {
+ 		printf("Database type %d found with max pieces %d\n", egdb_type, max_pieces);
+-	maxPiecesInDB = max_pieces; 
++	}
++	maxPiecesInDB = max_pieces;
++	// 9 is Kingsrow's compressed WLD format, 13 is EGDB_KINGSROW32_WLD_TUN_BINIDX (12 pieces)
++	if ((int)egdb_type == 4 || (int)egdb_type == 9)
++		maxPiecesPerSide = 5;
++	else if ((int)egdb_type != 13)
++		maxPiecesPerSide = 4;
++	else
++		maxPiecesPerSide = 6;
+ 
+ 	//maxNdb = max_pieces;
+ 	sprintf(dbinfo, "endgame database with %i pieces", max_pieces);
+@@ -348,7 +358,7 @@ int bookgen(OLDPOSITION *q, int color, int *numberofmoves, int values[MAXMOVES],
+ 	resetsearchinfo(&si);
+ 
+ 	// allocate memory for repcheck array
+-	si.repcheck = malloc((MAXDEPTH+HISTORYOFFSET) * sizeof(REPETITION));
++	si.repcheck = malloc((MAXDEPTH+HISTORYOFFSET+1) * sizeof(REPETITION));
+ 
+ 	
+ 	si.play = &playnow;
+@@ -587,7 +597,7 @@ int analyze(POSITION *p, int color, int how, int depth, double searchtime, int *
+ 	resetsearchinfo(&si);
+ 
+ 	// allocate memory for repcheck array
+-	si.repcheck = malloc((MAXDEPTH+HISTORYOFFSET) * sizeof(REPETITION));
++	si.repcheck = malloc((MAXDEPTH+HISTORYOFFSET+1) * sizeof(REPETITION));
+ 
+ 
+ 
+@@ -747,8 +757,11 @@ int cake_getmove(SEARCHINFO *si, POSITION *p, int how,double maximaltime,
+ 	REPETITION dummy;
+ 	char Lstr[1024];
+-	int bookfound=1,bookbestvalue=-MATE;
++	int bookfound=1,bookbestvalue;
++	*(volatile int*)&bookbestvalue = -MATE;	// 1.89k: keep slot
+ 	MOVE bookmove;
+-	int bookequals=0;
++	int bookequals;
++	*(volatile int*)&bookequals = 0;	// 1.89k: keep slot
+ 	unsigned int bookdepth=0;
+-	int bookindex=-1,booklookupvalue;
++	int bookindex,booklookupvalue;
++	*(volatile int*)&bookindex = -1;	// 1.89k: force -1 store
+ 	int values[MAXMOVES];
+@@ -762,12 +775,14 @@ int cake_getmove(SEARCHINFO *si, POSITION *p, int how,double maximaltime,
+ 	MOVE movelist[MAXMOVES];	// we make a movelist here which we pass on, so that it can be ordered
+ 								// and remain so during iterative deeping.
+ 
++	char laststr[1024] = "";	// status text of the last completed iteration
+ 	FILE *fp = 0; 
+ 
+ 	static POSITION lastsearchpos; 
+ 	static int newgamestarts = 0; 
+ 	int32 difference = 0; 
+-	int32 identical = 0; 
++	int32 identical; 
++	*(volatile int32*)&identical = 0;	// 1.89k: keep slot
+ 	int irreversible = 0; 
+ 	int matescores = 0; 
+ 
+@@ -842,7 +857,7 @@ int cake_getmove(SEARCHINFO *si, POSITION *p, int how,double maximaltime,
+ 		si->aborttime = 10 * maximaltime; 
+ 	if (info & 32)
+ 		hashclear(); 
+-	if(log & 1)
++	if(usethebook == 0)	// 1.89k. With a book, booklookup() writes the board
+ 		printboardtofile(p, fp);
+ 	// print current directory to see whether CB is getting confused at some point.
+ 	//GetCurrentDirectory(256, pvstring);
+@@ -853,6 +868,11 @@ int cake_getmove(SEARCHINFO *si, POSITION *p, int how,double maximaltime,
+ 	memset(si->history,0,32*32*sizeof(int));
+ #endif
+ 
++	// 1.89k: count consecutive searches with value 0, for the draw claim
++	static int drawcount = 0;
++	if (reset != 0)
++		drawcount = 0;
++
+ 	// check if position we are searching resembles last searched position or not
+ 	// this is good for deciding on hash clear, and for deciding on repetition checks
+ 	difference = p->bm ^ lastsearchpos.bm;
+@@ -1071,6 +1091,24 @@ int cake_getmove(SEARCHINFO *si, POSITION *p, int how,double maximaltime,
+ 			else
+ 				value = allscoresearch(si, p, movelist, FRAC*d, &best);
+ #endif
++			if(*(si->play))
++				{
++				// the search has been aborted, either by the user or by cake++ because 
++				// abort time limit was exceeded
++				// stop the search. don't use the best move & value because they might be rubbish 
++				//logtofile(fp, "\ncalculation interrupt! replace ");
++				//movetonotation(p, &best, Lstr);
++				//logtofile(fp, Lstr);
++				//logtofile(fp, "with");
++				
++#ifndef FASTUPDATE
++				best = last;
++#endif
++				value=lastvalue;
++				if(laststr[0])
++					strcpy(str, laststr);
++				break;
++				}
+ 			if(log & 1)
+ 				logtofile(fp, si->out); 
+ 
+@@ -1131,25 +1169,7 @@ int cake_getmove(SEARCHINFO *si, POSITION *p, int how,double maximaltime,
+ 				}
+ 			
+ 
+-			if(*(si->play))
+-				{
+-				// the search has been aborted, either by the user or by cake++ because 
+-				// abort time limit was exceeded
+-				// stop the search. don't use the best move & value because they might be rubbish 
+-				//logtofile(fp, "\ncalculation interrupt! replace ");
+-				//movetonotation(p, &best, Lstr);
+-				//logtofile(fp, Lstr);
+-				//logtofile(fp, "with");
+-				
+-#ifndef FASTUPDATE
+-				best = last;
+-#endif
+-				movetonotation(p,&best,Lstr);
+-				logtofile(fp, Lstr); 
+-				value=lastvalue;
+-				sprintf(str,"interrupt: best %s value %i",Lstr,value);
+-				break;
+-				}
++			snprintf(laststr, sizeof(laststr), "%s", str);
+ 			lastvalue = value;	// save the value for this iteration 
+ 			last = best;			// save the best move on this iteration 
+ 			norefresh = 1;
+@@ -1245,11 +1265,25 @@ int cake_getmove(SEARCHINFO *si, POSITION *p, int how,double maximaltime,
+ 
+ 	// return value: WIN / LOSS / DRAW / UNKNOWN
+ 	// if this position occurred before, return a rep draw
++	// 1.89k: claim a draw after five searches in a row with value 0 and at most 10 pieces.
++	// Book moves and forced moves don't count. Replaces the old database draw claim.
++	if (!bookfound && !forcedmove) {
++		if (value == 0) {
++			drawcount++;
++			if (drawcount >= 5 && bitcount(p->bm | p->bk | p->wm | p->wk) <= 10) {
++				strcat(str, " Cake claims a draw");
++				return DRAW;
++			}
++		}
++		else
++			drawcount = 0;
++	}
++
+ 	int repetitions = 0; 
+ 	for(i= HISTORYOFFSET; i>=0; i--) {
+ 		if(si->repcheck[i].hash == si->hash.key && p->bk && p->wk) {
+ 			repetitions++; 
+-			if (repetitions > 1) {
++			if (repetitions >= 3) {
+ 				strcat(str, " Cake claims repetition draw");
+ 				return DRAW;
+ 			}
+@@ -1263,32 +1297,6 @@ int cake_getmove(SEARCHINFO *si, POSITION *p, int how,double maximaltime,
+ 		strcat(str, " Cake claims a loss"); 
+ 		return LOSS;
+ 	}
+-#ifdef USEDB
+-	countmaterial(p, &(si->matcount));
+-	if(isdbpos(p, &(si->matcount)))
+-		{
+-		value = dblookup(p, 0, &(si->matcount));
+-		if(value == DB_DRAW) {
+-			strcat(str, " Cake claims a database draw"); 
+-			return DRAW;
+-			}
+-		}
+-#endif
+-
+-#ifdef USE_KR_DB
+-	countmaterial(p, &(si->matcount));
+-	if (isdbpos(p, &(si->matcount)))
+-	{
+-		value = handle->lookup(handle, p, p->color & 1, 0);
+-		//value = dblookup(p, 0, &(si->matcount));
+-		if (value == EGDB_DRAW) {
+-			strcat(str, " Cake claims a database draw");
+-			return DRAW;
+-		}
+-	}
+-#endif
+-
+-
+ 	return UNKNOWN;
+ }
+ 
+@@ -1516,7 +1524,7 @@ int firstnegamax(SEARCHINFO *si, POSITION *p, MOVE movelist[MAXMOVES], int d, in
+ 	int32 Lkiller=0;
+ 	MOVE tmpmove;
+ 	int refnodes[MAXMOVES];		/* number of nodes searched to refute a move; used to order move list */
+-	int statvalues[MAXMOVES];	
++	int statvalues[2*MAXMOVES];	// 1.89k: twice as large
+ 	int tmpnodes;				
+ 	int bestindex=0;
+ 	HASH localhash;
+@@ -1528,8 +1532,8 @@ int firstnegamax(SEARCHINFO *si, POSITION *p, MOVE movelist[MAXMOVES], int d, in
+ 	assert(((p->bm & p->bk) | (p->wm & p->wk)) == 0);
+ 
+ 
+-	for(i=0;i<MAXMOVES;i++)
+-		refnodes[i] = 0;
++	for(i=0;i<2*MAXMOVES;i++)
++		statvalues[i] = 0;
+ 	
+ 	// get number of moves in movelist
+ 	n = numberofmoves(movelist);
+@@ -2470,7 +2478,7 @@ int negamax(SEARCHINFO *si, POSITION *p, int d, int alpha, int32 *protokiller, u
+ 
+ 
+ #ifdef USE_KR_DB
+-	if (si->matcount.bm + si->matcount.bk + si->matcount.wm + si->matcount.wk <= maxNdb && max(si->matcount.bm + si->matcount.bk, si->matcount.wm + si->matcount.wk) <= MAXPIECE)
++	if (si->matcount.bm + si->matcount.bk + si->matcount.wm + si->matcount.wk <= maxNdb && max(si->matcount.bm + si->matcount.bk, si->matcount.wm + si->matcount.wk) <= maxPiecesPerSide)
+ 	{
+ 		isdbpos = 1;
+ 		if (!(stmcapture | sntmcapture))
+@@ -3062,7 +3070,7 @@ int	prune(int v1, POSITION *p, int delta, int d, int *truncationdepth, int *trun
+ 		{
+ 		v1 += TRUNCLEVELHARD; 
+ 		// limit maximum truncation amount to MAXTRUNC:
+-		v1 = min(v1, MAXTRUNC*TRUNCDIVHARD); 
++		v1 = min(v1, (int)(MAXTRUNC*TRUNCDIVHARD)); 
+ 		*truncationdepth += v1/TRUNCDIVHARD; // here we get 100/12 or 8.3 = 2.1 ply. 
+ 		// this feels kind of wrong, it should be a smooth transition from trunc div soft?!
+ 		d-= v1/TRUNCDIVHARD;  
+diff --git a/move_gen.c b/move_gen.c
+index 5ecadd1..6738023 100644
+--- a/move_gen.c
++++ b/move_gen.c
+@@ -2266,32 +2266,32 @@ int makecapturelist(POSITION *p,MOVE movelist[MAXMOVES],int values[MAXMOVES], in
+ #endif
+       if (n > 1) {
+          // printf("!"); 
+-          for (m = 0; m < n; m++) {
++          for (int i = 0; i < n; i++) {
+ #ifdef MOTESTCAPT
+               /* toggle move */
+-              p->bm ^= movelist[m].bm;
+-              p->bk ^= movelist[m].bk;
+-              p->wm ^= movelist[m].wm;
+-              p->wk ^= movelist[m].wk;
++              p->bm ^= movelist[i].bm;
++              p->bk ^= movelist[i].bk;
++              p->wm ^= movelist[i].wm;
++              p->wk ^= movelist[i].wk;
+ 
+               p->color ^= CC;
+               if (testcapture(p))
+-                  values[m] -= 5;
++                  values[i] -= 5;
+ #ifdef MOTESTCAPT2
+               else
+               {
+                   p->color ^= CC;
+                   if (testcapture(p))
+-                      values[m] += 5;
++                      values[i] += 5;
+                   p->color ^= CC;
+               }
+               /* toggle move */
+ #endif
+-              p->bm ^= movelist[m].bm;
+-              p->bk ^= movelist[m].bk;
++              p->bm ^= movelist[i].bm;
++              p->bk ^= movelist[i].bk;
+ 
+-              p->wm ^= movelist[m].wm;
+-              p->wk ^= movelist[m].wk;
++              p->wm ^= movelist[i].wm;
++              p->wk ^= movelist[i].wk;
+               p->color ^= CC;
+ #endif
+              // values[i] += eval;
+@@ -2594,32 +2594,32 @@ int makecapturelist(POSITION *p,MOVE movelist[MAXMOVES],int values[MAXMOVES], in
+ 	
+       if (n > 1) {
+           // printf("!"); 
+-          for (m = 0; m < n; m++) {
++          for (int i = 0; i < n; i++) {
+ #ifdef MOTESTCAPT
+               /* toggle move */
+-              p->bm ^= movelist[m].bm;
+-              p->bk ^= movelist[m].bk;
+-              p->wm ^= movelist[m].wm;
+-              p->wk ^= movelist[m].wk;
++              p->bm ^= movelist[i].bm;
++              p->bk ^= movelist[i].bk;
++              p->wm ^= movelist[i].wm;
++              p->wk ^= movelist[i].wk;
+ 
+               p->color ^= CC;
+               if (testcapture(p))
+-                  values[m] -= 5;
++                  values[i] -= 5;
+ #ifdef MOTESTCAPT2
+               else
+               {
+                   p->color ^= CC;
+                   if (testcapture(p))
+-                      values[m] += 5;
++                      values[i] += 5;
+                   p->color ^= CC;
+               }
+               /* toggle move */
+ #endif
+-              p->bm ^= movelist[m].bm;
+-              p->bk ^= movelist[m].bk;
++              p->bm ^= movelist[i].bm;
++              p->bk ^= movelist[i].bk;
+ 
+-              p->wm ^= movelist[m].wm;
+-              p->wk ^= movelist[m].wk;
++              p->wm ^= movelist[i].wm;
++              p->wk ^= movelist[i].wk;
+               p->color ^= CC;
+ #endif
+               // values[i] += eval;
+diff --git a/switches.h b/switches.h
+index c309d29..2b28f5d 100644
+--- a/switches.h
++++ b/switches.h
+@@ -7,7 +7,7 @@
+ 
+ #ifdef _WIN64 
+ //#define VERSION "1.89f nofut div16 2*frac captextend smotherdetect"   //(376.12M) LMR2"
+-#define VERSION "1.89g"   //(376.12M) LMR2"
++#define VERSION "1.89k"   //(376.12M) LMR2"
+ //#define VERSION "1.85 original (x64)"
+ #else
+ #define VERSION "1.85"
