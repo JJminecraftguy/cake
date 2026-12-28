@@ -131,7 +131,7 @@ jobs:
           cl @flags /Foobj\ @sources
           if ($LASTEXITCODE -ne 0) { throw 'Compile failed' }
 
-          $objects = Get-ChildItem obj\*.obj | ForEach-Object FullName
+          $objects = $sources | ForEach-Object { "obj\$([IO.Path]::GetFileNameWithoutExtension($_)).obj" }
           link /nologo /DLL /LTCG /OPT:REF /OPT:ICF /SUBSYSTEM:WINDOWS /FORCE:MULTIPLE /DEF:cakedll.def `
             "/MAP:..\out\cake.map" "/OUT:..\out\${{ matrix.dll }}" @objects `
             ${{ matrix.egdb }}.lib kernel32.lib user32.lib advapi32.lib shell32.lib shlwapi.lib
