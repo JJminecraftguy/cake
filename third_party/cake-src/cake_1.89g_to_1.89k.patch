@@ -2,7 +2,7 @@ diff --git a/cake_book.c b/cake_book.c
 index a0431ef..8112ee8 100644
 --- a/cake_book.c
 +++ b/cake_book.c
-@@ -13,7 +13,7 @@
+@@ -8,6 +8,6 @@
  #include "move_gen.h"
  #include "cake_misc.h"
 
