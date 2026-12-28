@@ -114,7 +114,7 @@ jobs:
           & $msbuild egdb_8x8\egdb\egdb.vcxproj /m /nologo /v:minimal /p:Configuration=Release /p:Platform=${{ matrix.platform }} /p:PlatformToolset=v145
           if ($LASTEXITCODE -ne 0) { throw 'egdb build failed' }
           New-Item -ItemType Directory -Force out | Out-Null
-          Copy-Item egdb_8x8\${{ matrix.egdb }}.dll, egdb_8x8\LICENSE_1_0.txt out
+          Copy-Item egdb_8x8\${{ matrix.egdb }}.dll, egdb_8x8\${{ matrix.egdb }}.lib, egdb_8x8\LICENSE_1_0.txt out
           
       - name: Build Cake
         shell: pwsh
