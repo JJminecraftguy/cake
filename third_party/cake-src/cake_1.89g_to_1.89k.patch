@@ -2,6 +2,12 @@ diff --git a/cake_book.c b/cake_book.c
 index a0431ef..8112ee8 100644
 --- a/cake_book.c
 +++ b/cake_book.c
+@@ -10,7 +10,7 @@
+
+ // TODO: variables such as the book hashtable, number of bookentries and the usethebook setting should be owned by this file
+
+-int booklookup(POSITION *p, int *value, int depth, int32 *remainingdepth, int *best, char str[256], OLD_HASHENTRY *book, int bookentries, int usethebook, FILE *fp)
++__declspec(dllexport) int booklookup(POSITION *p, int *value, int depth, int32 *remainingdepth, int *best, char str[256], OLD_HASHENTRY *book, int bookentries, int usethebook, FILE *fp)
 @@ -46,11 +46,11 @@ int booklookup(POSITION *p, int *value, int depth, int32 *remainingdepth, int *b
  	index = hash.key % size;
  
